@@ -137,6 +137,7 @@ nav:
       - Overview: examples/index.md
       - AI and agents:
           - Sandboxing Coding Agents: examples/coding-agents.md
+          - Run graphical applications with headless X11: examples/agent-desktop.md
           - Ollama with a GPU: examples/gpu-ollama.md
       - Containers and CI:
           - Run containers with Docker: examples/docker.md

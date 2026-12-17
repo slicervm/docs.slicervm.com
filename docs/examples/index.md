@@ -10,7 +10,7 @@ Each example has been tested on Slicer for Linux. Most also work on [Slicer for 
 
 ## Sections
 
-* **AI and agents** - run coding agents and local LLMs in isolated VMs.
+* **AI and agents** - run coding agents and local LLMs in isolated VMs, or [run graphical applications with headless X11](/examples/agent-desktop) and watch an agent work over VNC.
 * **Containers and CI** - Docker, remote builds, Jenkins, and remote editors.
 * **Home lab and networking** - a PiHole ad blocker and a Linux router or firewall.
 * **Kubernetes** - from a single node to highly available, autoscaling, and multi-machine clusters.
