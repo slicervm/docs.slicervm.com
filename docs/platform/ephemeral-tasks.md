@@ -144,7 +144,7 @@ slicer ls
 No VMs found
 ```
 
-When using Cloud Hypervisor for GPU support, pass `--gpus` to `slicer vm add` to allocate GPUs from the host into the task's VM. This is useful for batch inference, or AI jobs that benefit from direct access to a local LLM.
+When using [QEMU or Cloud Hypervisor for GPU passthrough](../reference/vfio.md), pass `--gpus` to `slicer vm add` to allocate GPUs from the host into the task's VM. This is useful for batch inference, or AI jobs that benefit from direct access to a local LLM.
 
 ### Breakglass: launch a task with curl
 

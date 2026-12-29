@@ -121,7 +121,8 @@ See the [API reference](/reference/api) for endpoint documentation.
 | `image` | string | | OCI image reference for the root filesystem |
 | `kernel_image` | string | | OCI image containing a kernel (optional) |
 | `kernel_file` | string | | Path to a kernel binary (optional, extracted from rootfs if not set) |
-| `hypervisor` | string | `firecracker` | `firecracker` or `cloud-hypervisor` |
+| `hypervisor` | string | `firecracker` | `firecracker`, `cloud-hypervisor`, or `qemu` |
+| `qemu.pci_hole64_size` | string | `32G` | Size of the 64-bit PCI address window for QEMU. See [GPUs with large BARs](../examples/gpu-ollama.md#set-up-your-vm-configuration). |
 | `graceful_shutdown` | bool | `true` | Send ACPI shutdown before killing VMs |
 | `pci` | map | | PCI device passthrough. See [VFIO docs](/reference/vfio) |
 
