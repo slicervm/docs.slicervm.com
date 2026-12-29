@@ -54,13 +54,8 @@ k3sup install --host 192.168.139.2 --user ubuntu
 
 You'll get a kubeconfig returned, run the commands to export it so kubectl uses it.
 
-Install the Nvidia driver:
-
-```bash
-curl -SLsO https://raw.githubusercontent.com/self-actuated/nvidia-run/refs/heads/master/setup-nvidia-run.sh
-chmod +x ./setup-nvidia-run.sh
-sudo bash ./setup-nvidia-run.sh
-```
+Inside the VM, [install the NVIDIA driver](gpu-ollama.md#install-the-nvidia-driver)
+and verify that `nvidia-smi` lists your GPU before configuring K3s to use it.
 
 Install the [Nvidia Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) using the official instructions. Use the instructions for "apt: Ubuntu, Debian".
 

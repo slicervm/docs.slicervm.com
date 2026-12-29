@@ -1,170 +1,191 @@
-# Run a microVM with a GPU mounted for Ollama
+# Run Ollama in a Slicer VM with an NVIDIA GPU
 
-Ollama can run in any microVM using its CPU, however a GPU is the best option for a high token throughput and faster response times.
+We asked `qwen3.5:0.8b` for the capital of France in two Slicer VMs.
+Both answered "Paris". Only one had a GPU.
 
-You'll need a PC with VFIO support, this allows a PCI device such as a GPU to be passed through to the microVM for exclusive access.
+How can you tell which one used it? Run `ollama ps` whilst the model is
+still loaded and check the `PROCESSOR` column.
 
-What if you have multiple GPUs? Let's imagine you have a ATX tower PC with 2x Nvidia RTX 3090 or 3060 GPUs.
+| VM | Processor |
+| --- | --- |
+| QEMU without a GPU | `100% CPU` |
+| QEMU with an NVIDIA RTX PRO 5000 Blackwell | `100% GPU` |
 
-* Allocate both GPUs to one machine
-* Allocate each GPU to its own microVM
-* Start up with zero microVMs and [launch up to two short-lived tasks at once](/platform/ephemeral-tasks/)
-
-[![Ollama running the qwen3 model to generate a story about a microVM's first day at school](/images/ollama.png)](/images/ollama.png)
-> Ollama running the qwen3 model to generate a story about a microVM's first day at school.
-
-GPU / VFIO mounting only works with Slicer running on `x86_64` at present.
+We used Slicer 0.1.251, QEMU, and an Ubuntu 24.04 guest with Linux 6.1.90.
+Here's how we gave the second VM exclusive access to the GPU through VFIO.
 
 ## Set up your VM configuration
 
-There a three differences to the other examples we've seen so far:
+On an **x86_64 Linux host**, install QEMU with KVM support and follow the
+[VFIO guide](../reference/vfio.md) to release the GPU
+from its current driver. Check that the GPU and its audio function both show
+`vfio-pci` in `sudo slicer pci list`.
 
-1. `gpu_count: N` is added to the hostgroup, N is a the number of GPUs to allocate to each VM
-2. `hypervisor: qemu` - [QEMU](https://www.qemu.org/) is used instead of Firecracker, to enable VFIO passthrough of a PCI device
-3. `image` - a separate Kernel and root filesystem is required for QEMU
+Generate a configuration with the QEMU kernel and root filesystem. A 40 GB
+disk leaves room for the driver and several small models.
 
-It's also worth thinking about the `storage_size` before going further. The example has expanded the default to `40G` which is sample for a small to medium model, but if you want to download multiple models, you should consider increasing this number.
+```bash
+mkdir -p ~/ollama-gpu
+cd ~/ollama-gpu
+slicer new gpu --qemu --count 0 --gpus 1 --cpu 12 --ram 16 \
+  --storage image --storage-size 40G --socket "$PWD/api.sock" > gpu.yaml
+```
 
-The following to `gpu.yaml`, make sure you update `vcpu` and `ram_gb`
+The GPU on our test machine exposed a 64 GiB PCI memory region (BAR).
+Check the size on your host using the PCI address from `slicer pci list`.
+
+```console
+$ sudo lspci -vv -s 0b:00.0 | grep 'Region 1'
+        Region 1: Memory at 6000000000 (64-bit, prefetchable) [size=64G]
+```
+
+We used a 128 GiB window to leave room for the card and the other PCI
+devices. For a similar card, add `qemu` under `config` in `gpu.yaml`, at
+the same indentation as the existing `hypervisor` field.
 
 ```yaml
 config:
-  host_groups:
-  - name: gpu
-    storage: image
-    storage_size: 40G
-    count: 1
-    vcpu: 16
-    ram_gb: 64
-    gpu_count: 1
-    network:
-      bridge: brgpu0
-      tap_prefix: gputap
-      gateway: 192.168.137.1/24
-
-  github_user: alexellis
-
-  image: "ghcr.io/openfaasltd/slicer-systemd-ch:6.1.90-x86_64-latest"
-
   hypervisor: qemu
+  qemu:
+    pci_hole64_size: "128G"
 ```
 
-Boot the VM(s) with:
+This sets the PCI address space. The VM still has 16 GiB of RAM.
 
 ```bash
-sudo slicer up ./ollama-gpu.yaml
+sudo -E slicer up ./gpu.yaml
 ```
 
-Note: adding PCI devices will add a boot delay of a few seconds vs. microVMs without any PCI devices. To monitor this, run `ping` in the background or `sudo fstail /var/log/slicer/` to see when the dmesg messages start appearing. 
-
-Then, as usual, add the route on your workstation so you can connect via SSH.
+In another terminal on the host, use the same socket to launch a
+persistent VM. This keeps the driver and models on disk between runs. Allow some extra time for PCI devices
+to initialise on boot.
 
 ```bash
-ssh ubuntu@192.168.137.2
+export SLICER_URL="$HOME/ollama-gpu/api.sock"
+slicer vm launch gpu --name ollama --persistent --gpus 1
+slicer vm ready ollama --timeout 2m
+slicer vm shell ollama
 ```
 
-View the PCI devices:
+With two GPUs you could allocate one to each of two VMs, or both to one VM.
+See [running a task in Slicer](../platform/ephemeral-tasks.md) for short-lived jobs.
+
+## Install the NVIDIA driver
+
+Run the following commands **inside the VM**. The PCI addresses can differ
+from the ones on the host. Check the vendor and device IDs.
+
+```console
+$ lspci -nn | grep NVIDIA
+00:03.0 VGA compatible controller [0300]: NVIDIA Corporation Device [10de:2bb3] (rev a1)
+00:04.0 Audio device [0403]: NVIDIA Corporation Device [10de:22e8] (rev a1)
+```
+
+[Blackwell requires NVIDIA's open kernel modules](https://developer.nvidia.com/blog/nvidia-transitions-fully-towards-open-source-gpu-kernel-modules/).
+The [nvidia-run installer](https://github.com/self-actuated/nvidia-run) uses
+them by default. The Slicer QEMU image includes a compiler and the headers
+for the running kernel.
 
 ```bash
-$ lspci
-00:00.0 Host bridge: Intel Corporation Device 0d57
-00:01.0 Unassigned class [ffff]: Red Hat, Inc. Virtio console (rev 01)
-00:02.0 Mass storage controller: Red Hat, Inc. Virtio block device (rev 01)
-00:03.0 Mass storage controller: Red Hat, Inc. Virtio block device (rev 01)
-00:04.0 Ethernet controller: Red Hat, Inc. Virtio network device (rev 01)
-00:05.0 Unassigned class [ffff]: Red Hat, Inc. Virtio RNG (rev 01)
-00:06.0 VGA compatible controller: NVIDIA Corporation GA102 [GeForce RTX 3090] (rev a1)
-00:07.0 Audio device: NVIDIA Corporation GA102 High Definition Audio Controller (rev a1)
-00:08.0 VGA compatible controller: NVIDIA Corporation GA102 [GeForce RTX 3090] (rev a1)
-00:09.0 Audio device: NVIDIA Corporation GA102 High Definition Audio Controller (rev a1)
+curl -fsSLO https://raw.githubusercontent.com/self-actuated/nvidia-run/master/setup-nvidia-run.sh
+sh ./setup-nvidia-run.sh
+sudo modprobe nvidia_uvm
+nvidia-smi
 ```
 
-You can see that I mounted 2x Nvidia RTX 3090 GPUs into this microVM.
+For Maxwell, Pascal, or Volta, replace the installer command with
+`NVIDIA_KERNEL_MODULE_TYPE=proprietary sh ./setup-nvidia-run.sh`.
+The script calls `sudo` itself.
 
-You can install the Nvidia drivers using our utility script:
+Check the loaded module and the memory available to the guest.
+
+```console
+$ head -1 /proc/driver/nvidia/version
+NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.76.05 ...
+$ nvidia-smi --query-gpu=name,memory.total --format=csv
+name, memory.total [MiB]
+NVIDIA RTX PRO 5000 Blackwell, 48935 MiB
+```
+
+## Run a model
+
+Install [Ollama for Linux](https://docs.ollama.com/linux) in the guest.
+We'll start it on demand and keep the API on the guest's loopback address.
 
 ```bash
-curl -SLsO https://raw.githubusercontent.com/self-actuated/nvidia-run/refs/heads/master/setup-nvidia-run.sh
-chmod +x ./setup-nvidia-run.sh
-echo "Downloading and installing Nvidia drivers... via nvidia.run"
-sudo bash ./setup-nvidia-run.sh
+sudo apt-get update -qq
+sudo apt-get install -y zstd
+curl -fsSL https://ollama.com/download/ollama-linux-amd64.tar.zst -o ollama.tar.zst
+sudo tar --zstd -xf ollama.tar.zst -C /usr/local
+rm ollama.tar.zst
+exit
 ```
 
-Compilation can take a minute or two, but can be sped up by caching all changed files and untaring them over the top of the root filesystem in [userdata](/tasks/userdata), or by [building a custom VM image](/tasks/custom-image) with the generated tar expanded.
-
-If you run into an error, you can edit the script and uncomment the line `--no-unified-memory`.
-
-Other commands to start a custom agent, or to install frameworks/tools can be added easily via [userdata](/tasks/userdata) directly within the YAML.
-
-Check the status of the driver with `nvidia-smi`:
+Back on the **host**, start Ollama as a [background process](../tasks/execute-commands.md#long-running-commands-bg-exec).
+Use `jq` to save the exec ID so you can inspect the logs and stop the server later.
 
 ```bash
-ubuntu@gpu-1:~$ nvidia-smi
-
-Mon Sep  1 11:28:45 2025
-+-----------------------------------------------------------------------------------------+
-| NVIDIA-SMI 580.76.05              Driver Version: 580.76.05      CUDA Version: 13.0     |
-+-----------------------------------------+------------------------+----------------------+
-| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
-| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
-|                                         |                        |               MIG M. |
-|=========================================+========================+======================|
-|   0  NVIDIA GeForce RTX 3090        Off |   00000000:00:06.0 Off |                  N/A |
-| 30%   40C    P0            108W /  350W |       0MiB /  24576MiB |      0%      Default |
-|                                         |                        |                  N/A |
-+-----------------------------------------+------------------------+----------------------+
-|   1  NVIDIA GeForce RTX 3090        Off |   00000000:00:08.0 Off |                  N/A |
-| 30%   32C    P0             99W /  350W |       0MiB /  24576MiB |      2%      Default |
-|                                         |                        |                  N/A |
-+-----------------------------------------+------------------------+----------------------+
-
-+-----------------------------------------------------------------------------------------+
-| Processes:                                                                              |
-|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
-|        ID   ID                                                               Usage      |
-|=========================================================================================|
-|  No running processes found                                                             |
-+-----------------------------------------------------------------------------------------+
+EX=$(slicer vm bg exec ollama --json --env OLLAMA_CONTEXT_LENGTH=4096 \
+  -- /usr/local/bin/ollama serve | jq -er .exec_id)
+slicer vm bg list ollama
 ```
 
-Then install Ollama:
+Once the server is ready, run a small model. Allow time for the initial
+download and warm-up. We saw the first generation take over a minute
+on Blackwell even with the model already on disk.
+
+```console
+$ slicer vm exec ollama --shell="" -- ollama run qwen3.5:0.8b --think=false "What is the capital of France? Reply with the city name only."
+Paris
+$ slicer vm exec ollama -- ollama ps
+NAME            ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL
+qwen3.5:0.8b    de63045f2975    551 MB    100% GPU     4096       llamacpp    4 minutes from now
+```
+
+On Blackwell we could also see all 25 layers in the server logs.
+
+```console
+$ slicer vm bg logs ollama "$EX" 2>&1 | grep 'offloaded'
+load_tensors: offloaded 25/25 layers to GPU
+```
+
+If you see `100% CPU`, check the [VFIO troubleshooting guide](../reference/vfio.md#troubleshooting).
+
+## Access the API from the host
+
+In another terminal with the same `SLICER_URL`, forward the API to a local port.
 
 ```bash
-
-sudo apt update -qy && \
-  sudo apt install -qy zstd
-
-curl -fsSL https://ollama.com/install.sh | sh
+slicer vm forward ollama -L 127.0.0.1:21134:127.0.0.1:11434
 ```
 
-If you want to access the API from another machine, you can edit the service definition.
-
-Edit `/etc/systemd/system/ollama.service` and add the following line under the `[Service]` section:
-
-```
-Environment="OLLAMA_HOST=0.0.0.0:11434"
-```
-
-Then restart the service:
+Leave the forward running and try a request from the host.
 
 ```bash
-sudo systemctl daemon-reload && \
-  sudo systemctl restart ollama
-```
-
-Next, pull a model and try out a prompt:
-
-```bash
-ollama run qwen3.5:0.8b
-```
-
-You can also connect to the Ollama API from your host machine by using the VM's IP directly:
-
-```bash
-curl -SLs http://192.168.137.2:11434/api/generate -d '{
+curl -fsS http://127.0.0.1:21134/api/generate -d '{
   "model": "qwen3.5:0.8b",
-  "prompt":"Why is the sky blue?"
+  "prompt": "Why is the sky blue?",
+  "stream": false
 }'
 ```
 
-Since we're using a persistent disk image, any models you download will be available if you restart or shutdown Slicer.
+[![Ollama generating a story about a microVM's first day at school](../images/ollama.png)](../images/ollama.png)
+
+## Release the GPU
+
+Stop the port forward with Ctrl+C. In the terminal where you set `EX`,
+stop Ollama and shut down the VM.
+
+```bash
+slicer vm bg kill ollama "$EX" --signal TERM
+slicer vm bg wait ollama "$EX"
+slicer vm bg remove ollama "$EX"
+slicer vm shutdown ollama
+```
+
+The GPU stays assigned to QEMU until the VM stops. To use the GPU on the
+host again, [rebind it to its original driver](../reference/vfio.md#rebind-a-device-to-its-original-driver).
+
+To use the same VM again, make sure its GPU is bound to VFIO, then run
+`slicer vm relaunch ollama` and `slicer vm ready ollama --timeout 2m`.
+Start Ollama again with `slicer vm bg exec`.

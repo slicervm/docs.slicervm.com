@@ -1,137 +1,155 @@
-## VFIO (Virtual Function I/O) Passthrough
+# VFIO (Virtual Function I/O) passthrough
 
-VFIO (Virtual Function I/O) is a Linux kernel framework that allows a PCI device to be directly assigned to a virtual machine (VM). This enables the VM to have direct access to the hardware device, providing near-native performance and functionality.
+VFIO lets a VM take exclusive control of a PCI device, such as a GPU or a
+[network adapter](../examples/router-firewall.md). Slicer supports GPU
+passthrough on x86_64 Linux with QEMU and Cloud Hypervisor. The
+[Ollama example](../examples/gpu-ollama.md) uses QEMU.
 
-Any device such as a GPU or NIC that is passed through to a VM must first be unbound from its current driver on the host, and is exclusively bound to the VFIO driver.
-
-Slicer supports VFIO passthrough for Nvidia GPUs when using Cloud Hypervisor as the hypervisor as per the example [Ollama with a GPU](/examples/gpu-ollama).
-
-Support for NICs for router appliances will be coming shortly.
-
-VFIO is limited to x86_64 systems with hardware support for IOMMU (Intel VT-d or AMD-Vi).
+Run the commands on this page **on the host**. The NVIDIA driver runs
+inside the VM whilst the host uses `vfio-pci` for the same card.
 
 ## Enable VFIO on start-up
 
-You must edit the `cmdline` argument of your bootloader to include the following parameters.
-
-Intel:
-
-```
-intel_iommu=on iommu=pt
-```
-
-AMD:
-
-```
-amd_iommu=on iommu=pt
-```
-
-If you're using Grub as a bootloader, then edit the `/etc/default/grub` file and add the parameters to the `GRUB_CMDLINE_LINUX_DEFAULT` variable. For example:
-
-```
-GRUB_CMDLINE_LINUX_DEFAULT="quiet splash intel_iommu=on iommu=pt"
-``` 
-
-Then update Grub:
-
-```
-sudo update-grub
-```
-
-Then update your initramfs:
+Enable Intel VT-d or AMD-Vi in the BIOS or UEFI. Check for IOMMU groups
+before changing any boot parameters.
 
 ```bash
-sudo update-initramfs -c -k $(uname -r)
-```
-
-Now reboot your system.
-
-### Optional: Bind devices to VFIO on start-up
-
-We recommend unbinding and rebinding devices to VFIO using the `slicer pci` commands either as and when they're required, or via a systemd unit on start-up.
-
-But, you can also bind devices to VFIO via the `cmdline` argument in your bootloader configuration.
-
-Note: That this method only works at the vendor/device ID level, so if you have multiple GPUs, or multiple NICs of the same time, it's very unlikely that you'll want to bind them all to VFIO because they will not be accessible to the host.
-
-Use `sudo slicer pci list` to find the vendor and device IDs of the devices you want to bind to VFIO.
-
-Then add them to the `cmdline` argument as follows, replacing the example IDs below with your own:
-
-```
-vfio-pci.ids=10de:2204,10de:1aef
-```
-
-## View PCI Devices and their IOMMU Groups
-
-To view the PCI devices and their IOMMU groups, you can use the following command:
-
-```
 sudo slicer pci list
 ```
 
-Example output:
+If your devices already have IOMMU groups, skip to
+[choosing a device](#view-pci-devices-and-their-iommu-groups).
 
-```
+On a host using GRUB, add the appropriate parameters to the existing
+`GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub`. Keep your other options.
+
+| CPU | Example kernel parameters |
+| --- | --- |
+| Intel | `intel_iommu=on iommu=pt` |
+| AMD | `amd_iommu=on iommu=pt` |
+
+On Ubuntu, run `sudo update-grub`, then reboot the host when convenient.
+Check `cat /proc/cmdline` and `sudo dmesg | grep -Ei 'DMAR|IOMMU'` after boot.
+
+### Optional: Bind devices to VFIO on start-up
+
+For a dedicated device, you can add a parameter such as
+`vfio-pci.ids=10de:2204,10de:1aef` to the kernel command line and load
+`vfio-pci` before the host drivers. These IDs match **every** card with
+the same vendor and device IDs. To select one of two identical GPUs,
+use `slicer pci bind` with its PCI address instead.
+
+## View PCI devices and their IOMMU groups
+
+```console
+$ sudo slicer pci list
 ADDRESS      CLASS    VENDOR   DEVICE   DESCRIPTION                              IOMMU GROUP  VFIO GROUP   DRIVER
--------      -----    ------   ------   ---------------------------------------- ----------   ----------   ------
-0000:0b:00.0 0300     10de     2204     VGA compatible controller: NVIDIA Cor... 28           28           vfio-pci
-0000:0b:00.1 0403     10de     1aef     Audio device: NVIDIA Corporation GA10... 28           28           vfio-pci
-0000:0c:00.0 0300     10de     2204     VGA compatible controller: NVIDIA Cor... 29           29           vfio-pci
-0000:0c:00.1 0403     10de     1aef     Audio device: NVIDIA Corporation GA10... 29           29           vfio-pci
+0000:0b:00.0 0300     10de     2bb3     VGA compatible controller: NVIDIA Cor... 27                        nvidia
+0000:0b:00.1 0403     10de     22e8     Audio device: NVIDIA Corporation Devi... 27                        snd_hda_intel
 ```
+
+Our RTX PRO 5000 Blackwell has two PCI functions in group 27. Check the
+**whole group**, even if you only intend to use the GPU for compute.
+Substitute your own addresses and group number throughout.
+
+```console
+$ ls /sys/kernel/iommu_groups/27/devices/
+0000:0b:00.0  0000:0b:00.1
+```
+
+The [IOMMU group](https://docs.kernel.org/driver-api/vfio.html) is the unit
+of isolation. If the group also contains a storage controller, management
+NIC, or another device the host needs, leave it attached and try another
+PCI slot. Record the original drivers so you can return the card later.
 
 ## Bind a device to VFIO
 
-You can bind a device to VFIO in two ways:
+If the host already uses the GPU, check which processes have it open.
+Stop the relevant model server or container first. Our host was running
+vLLM. Even after vLLM stopped, `nvidia-persistenced` still held the device.
 
-1. By specifying the device's vendor and device ID in the `cmdline` arguments for the Kernel.
-2. By using the `slicer pci` command to bind the device to VFIO.
+```bash
+nvidia-smi
+sudo fuser -v /dev/nvidia*
+```
 
-We recommend only using 2. because 1. is unable to differentiate between multiple devices of the same type such as two or more NICs or two or more GPUs. You often need at least one of these to be available for the host.
+On a **headless, single-GPU host** we used the following commands after
+stopping the workload. Skip the persistence steps if it is already off.
+Unloading modules affects every NVIDIA GPU on the host. If another card
+is in use, leave the modules loaded and bind only the free card by address.
 
-View PCI devices via `sudo slicer pci list` and note the `ADDRESS` column.
+```bash
+sudo nvidia-smi -i 0000:0b:00.0 -pm 0
+sudo systemctl stop nvidia-persistenced
+sudo fuser -v /dev/nvidia*
+```
 
-Then run `sudo slicer pci bind <PCI_ADDRESS>` to bind the device to VFIO. Replace `<PCI_ADDRESS>` with the actual PCI address of the device you want to bind.
+On the single-GPU host, once no processes were using the devices, we unloaded the host modules.
 
-By default, this command will attempt to unbind the device from the original driver on your host system, but if it doesn't work, unbind it manually with the steps below.
+```bash
+sudo modprobe -r nvidia_drm nvidia_modeset nvidia_uvm nvidia
+```
+
+Bind both functions. `slicer pci bind` releases the previous driver for
+each address and defaults to `vfio-pci`.
+
+```bash
+sudo modprobe vfio-pci
+sudo slicer pci bind 0000:0b:00.0
+sudo slicer pci bind 0000:0b:00.1
+sudo slicer pci list
+```
+
+Check that both rows show `vfio-pci` and the same VFIO group. You can now
+[launch a VM with a GPU](../examples/gpu-ollama.md#set-up-your-vm-configuration).
+Once the VM is running, verify which process owns the group on the host.
+
+```console
+$ sudo fuser -v /dev/vfio/27
+                     USER        PID ACCESS COMMAND
+/dev/vfio/27:        root       8718 F.... qemu-system-x86
+```
 
 ## Unbind a device from VFIO
 
-To unbind a device from VFIO, you can use the following command:
+Shut down the VM and wait for `sudo fuser -v /dev/vfio/27` to show no
+owners. To leave a device without a driver, run the following for each
+function.
 
-```
-sudo slicer pci unbind <PCI_ADDRESS>
+```bash
+sudo slicer pci unbind 0000:0b:00.0
+sudo slicer pci unbind 0000:0b:00.1
 ```
 
 ## Rebind a device to its original driver
 
-Once unbound, you can use `bind` with the `--driver` flag to re-bind it to the original driver on your host system. Or reboot if that's easier.
+Once the VM has released the group, you can switch directly from
+`vfio-pci` back to the drivers you recorded earlier. The separate unbind
+step is optional.
 
-In the case of the GPU example above, you may want to allocate one of the bound GPUs back to the host for display purposes.
-
-```
+```bash
+sudo modprobe nvidia
+sudo modprobe snd_hda_intel
 sudo slicer pci bind 0000:0b:00.0 --driver=nvidia
 sudo slicer pci bind 0000:0b:00.1 --driver=snd_hda_intel
+sudo slicer pci list
+nvidia-smi
 ```
+
+Restore any persistence settings and services you stopped if you want to
+resume the original workload.
 
 ## Troubleshooting
 
-It's unlikely that you'll need to load the modules for VFIO manually, but you can do so with:
-
-```bash
-sudo modprobe vfio
-sudo modprobe vfio-pci
-```
-
-1. Ensure that your CPU and motherboard support IOMMU and that it is enabled in the BIOS/UEFI settings.
-2. Also double-check your bootloader i.e. Grub configuration for the command line that's passed to the Linux Kernel. Did you skip `update-grub` or `update-initramfs`?
-3. Check the output of `sudo dmesg | grep -e DMAR -e IOMMU` for any errors related to IOMMU initialization.
-4. Ensure that the device you are trying to passthrough is not being used by the host system and that it's not already bound to a specific driver.
-5. Verify that the device is in its own IOMMU group using `sudo slicer pci list` - you typically have to bind every device within an IOMMU group otherwise they cannot be used in a VM.
-6. If you're having issues binding a device to VFIO, try explicitly unbinding it from the original driver with `sudo slicer pci unbind <PCI_ADDRESS>` first.
-
-After checking all of the above, if you find your devices are all mixed into the same IOMMU group, that means your system is not designed for VFIO.
-
-As an alternative, you can deploy/run the so called "[ACS patches](https://wiki.archlinux.org/title/PCI_passthrough_via_OVMF#Bypassing_the_IOMMU_groups_(ACS_override_patch))", but they may also have certain security or stability implications. Use at your own risk.
-
+* **Device busy** — check `sudo fuser -v /dev/nvidia*` before binding and
+  `sudo fuser -v /dev/vfio/27` before returning the device to the host.
+* **Group unavailable** — compare `sudo slicer pci list` with the full
+  group in sysfs. Check the audio function as well as the GPU.
+* **Slow boot or PCI allocation errors** — follow the VM's serial log under
+  `/var/log/slicer/`. For cards with large PCI memory regions, check the
+  [QEMU PCI window](../examples/gpu-ollama.md#set-up-your-vm-configuration).
+  If a launch times out, check `slicer vm list` before launching again.
+* **The GPU appears in the guest but CUDA is unavailable** — check
+  `lspci -nnk`, `nvidia-smi`, and `sudo dmesg | grep -i NVRM` inside the
+  guest. Check the [kernel module type](../examples/gpu-ollama.md#install-the-nvidia-driver)
+  and make sure `nvidia_uvm` is available.
