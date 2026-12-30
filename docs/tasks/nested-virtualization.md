@@ -54,6 +54,17 @@ The following diagram shows what runs on the server:
 ### Prerequisites
 
 * The slicer0 instance must use a different IP range than slicer1. This example uses `192.168.130.0/24` for slicer0 and `192.168.137.0/24` (the default) for slicer1.
+* The server needs an Intel or AMD CPU (`x86_64`), with nested virtualization enabled for KVM. The command for your CPU should print `Y` or `1`:
+
+    ```bash
+    # For Intel CPUs
+    cat /sys/module/kvm_intel/parameters/nested
+
+    # For AMD CPUs
+    cat /sys/module/kvm_amd/parameters/nested
+    ```
+
+* The slicer0 instance must use the `firecracker` hypervisor, which is the default.
 * Use different host group names for each Slicer instance. MAC addresses are derived from the group name, so using the same name could result in duplicate MAC addresses and network conflicts.
 
 ### Step 1: Install Slicer on the server
@@ -73,11 +84,30 @@ slicer new slicer0 --cidr 192.168.130.0/24 --github alexellis > slicer0.yaml
 slicer new slicer0 --cidr 192.168.130.0/24 --ssh-key ~/.ssh/id_ed25519.pub > slicer0.yaml
 ```
 
+Edit `slicer0.yaml` and add `nested: true` to the host group:
+
+```yaml
+config:
+  host_groups:
+    - name: slicer0
+      nested: true
+```
+
+This lets the VMs in the slicer0 host group use the CPU's virtualization extensions. It is off by default, and can only be set in the YAML file.
+
+!!! warning "Only enable this for workloads you trust"
+    Nested virtualization gives a VM access to more of the host's KVM code. Firecracker recommends against it, so keep it out of host groups which run untrusted code.
+
+!!! note "Upgrading from Slicer 0.1.251 or earlier"
+    Earlier versions do not have this setting. VMs could use nested virtualization whenever the server's KVM allowed it. If you rely on that, add `nested: true` when you upgrade, or your VMs will lose access to KVM the next time they boot.
+
 Start Slicer:
 
 ```bash
 sudo slicer up ./slicer0.yaml
 ```
+
+Slicer will not start if the server can't provide nested virtualization.
 
 ### Step 2: Configure the slicer0 VM for nested virtualization
 
@@ -101,6 +131,12 @@ sudo modprobe kvm && sudo modprobe kvm_amd
 
 # For Intel CPUs
 sudo modprobe kvm && sudo modprobe kvm_intel
+```
+
+Check that KVM is available:
+
+```bash
+ls -l /dev/kvm
 ```
 
 ### Step 3: Install Slicer within the slicer0 VM
@@ -141,6 +177,12 @@ Next run the shell command again from with the slicer0 shell to connect the any 
 ```bash
 sudo slicer vm shell slicer1-1
 ```
+
+### Suspending a VM which runs nested VMs
+
+Shut down all slicer1 VMs before you suspend a slicer0 VM, or take a memory commit of it. Firecracker 1.19 does not save the state of nested VMs, so the slicer0 VM's kernel can panic when it is restored.
+
+This also applies when the slicer0 daemon runs with `--suspend-on-shutdown`.
 
 ### Routing to nested VMs over the LAN
 
