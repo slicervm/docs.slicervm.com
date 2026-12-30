@@ -64,6 +64,18 @@ The following diagram shows what runs on the server:
     cat /sys/module/kvm_amd/parameters/nested
     ```
 
+    If it prints `N` or `0`, enable nested virtualization, then reboot the server:
+
+    ```bash
+    # For Intel CPUs
+    echo "options kvm_intel nested=1" | sudo tee /etc/modprobe.d/kvm-nested.conf
+
+    # For AMD CPUs
+    echo "options kvm_amd nested=1" | sudo tee /etc/modprobe.d/kvm-nested.conf
+    ```
+
+    If the file is missing, KVM is not loaded. See the [installation guide](/getting-started/install). When the server is itself a VM, its provider must also support nested virtualization.
+
 * The slicer0 instance must use the `firecracker` hypervisor, which is the default.
 * Use different host group names for each Slicer instance. MAC addresses are derived from the group name, so using the same name could result in duplicate MAC addresses and network conflicts.
 
@@ -96,7 +108,7 @@ config:
 This lets the VMs in the slicer0 host group use the CPU's virtualization extensions. It is off by default, and can only be set in the YAML file.
 
 !!! warning "Only enable this for workloads you trust"
-    Nested virtualization gives a VM access to more of the host's KVM code. Firecracker recommends against it, so keep it out of host groups which run untrusted code.
+    Nested virtualization gives a VM access to more of the host's KVM code. Firecracker [recommends against it](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md#nested-virtualization) on production hosts, so keep it out of host groups which run untrusted code.
 
 !!! note "Upgrading from Slicer 0.1.251 or earlier"
     Earlier versions do not have this setting. VMs could use nested virtualization whenever the server's KVM allowed it. If you rely on that, add `nested: true` when you upgrade, or your VMs will lose access to KVM the next time they boot.
