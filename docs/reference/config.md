@@ -55,6 +55,7 @@ Each entry in `host_groups` defines a group of identically-configured VMs.
 | `userdata_file` | string | | Path to a cloud-init user data file |
 | `dns_servers` | list | `["8.8.8.8", "1.1.1.1"]` | DNS servers for VMs |
 | `gpu_count` | int | `0` | Number of GPUs to pass through |
+| `nested` | bool | `false` | Let VMs run their own VMs. Requires Firecracker on an `x86_64` host. See [nested virtualization](/tasks/nested-virtualization/#slicer-within-slicer) |
 
 Only one of `ram_gb`, `ram_mb`, or `ram_bytes` can be specified.
 
