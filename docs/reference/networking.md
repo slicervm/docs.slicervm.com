@@ -226,7 +226,7 @@ To restrict this, filter on the host by the interface the traffic arrives on. Ea
 sudo iptables -I INPUT -i ssandbox-+ -p tcp --dport 22 -j DROP
 ```
 
-Interface names are limited to 15 characters, so keep the hostgroup name short enough that `s`, the name, and the `-` fit. Use `-j DROP` without `-p tcp --dport 22` to block access to the host entirely. Slicer doesn't add or persist these rules, so save them with your distribution's usual firewall tooling.
+Interface names are limited to 15 characters, so Slicer keeps `s` plus the first 14 characters of the hostname. Within the hostname limit above, that always keeps `s`, the hostgroup name, and the `-`, so the `-i s<hostgroup>-+` pattern matches every microVM in the group. Use `-j DROP` without `-p tcp --dport 22` to block access to the host entirely. Slicer doesn't add or persist these rules, so save them with your distribution's usual firewall tooling.
 
 ### Additional configuration for Netplan
 
