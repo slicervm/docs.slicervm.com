@@ -220,13 +220,13 @@ The rules are applied inside each microVM's network namespace, which sees all of
 
 Isolated mode does not block microVMs from reaching services on the host. Any service listening on all interfaces, such as SSH, is reachable through the host's end of each microVM's veth pair. The host's other addresses, such as `docker0`, are reachable too, unless they fall within a `drop` entry.
 
-To restrict this, filter on the host. Traffic from a microVM reaches the host with a source address in the hostgroup's isolated range. With an explicit `range:` on the hostgroup, for example, block SSH from microVMs while leaving other host services available:
+To restrict this, filter on the host by the interface the traffic arrives on. Each microVM's host-side veth is named `s` followed by its hostname, so for a hostgroup named `sandbox` the interfaces are `ssandbox-1`, `ssandbox-2`, and so on. Match on the interface rather than on source addresses, which a microVM can forge. For example, to block SSH from microVMs while leaving other host services available:
 
 ```bash
-sudo iptables -I INPUT -s 169.254.100.0/22 -p tcp --dport 22 -j DROP
+sudo iptables -I INPUT -i ssandbox-+ -p tcp --dport 22 -j DROP
 ```
 
-Use `-j DROP` without `-p tcp --dport 22` to block access to the host entirely. Slicer doesn't add or persist these rules, so save them with your distribution's usual firewall tooling.
+Interface names are limited to 15 characters, so keep the hostgroup name short enough that `s`, the name, and the `-` fit. Use `-j DROP` without `-p tcp --dport 22` to block access to the host entirely. Slicer doesn't add or persist these rules, so save them with your distribution's usual firewall tooling.
 
 ### Additional configuration for Netplan
 
