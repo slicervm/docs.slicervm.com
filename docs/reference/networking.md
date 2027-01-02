@@ -117,14 +117,13 @@ The `slicer` network is defined at: `/etc/cni/net.d/51-slicer.conflist` and can 
 
 ## Isolated Mode Networking
 
-In this mode, each microVM's TAP is created in a private network namespace, then connected to the host via a veth pair. Each VM is fully isolated from the others, from the host, and from the LAN.
+In this mode, each microVM's TAP is created in a private network namespace, then connected to the host via a veth pair. microVMs are isolated from each other. Access to the LAN and to the host is open unless you restrict it, as described in [Drop and allow rules](#drop-and-allow-rules) and [Access to the host](#access-to-the-host).
 
 Pros:
 
-* Built-in mechanism to block / drop all traffic to specific destinations
 * microVMs cannot communicate with each other
-* microVMs cannot communicate with the host system
-* microVMs cannot communicate with the rest of the LAN
+* Built-in `drop` and `allow` lists to block or permit specific destinations, such as the LAN
+* Traffic leaves through NAT, so the LAN only sees the host's address
 
 Cons:
 
@@ -200,11 +199,34 @@ The `drop` list contains CIDR blocks that should be blocked for all microVMs in 
 
 There is both a `drop` and an `allow` list that can be given in the networking section.
 
-When only `drop` is given, all other traffic is allowed which hasn't been explicitly blocked.
+Rules are checked in order: `allow` entries first, then `drop` entries, then a final rule that lets all remaining traffic out.
 
-When only `allow` is given, all other traffic is blocked which hasn't been explicitly allowed.
+* When neither `drop` nor `allow` is given, all traffic is allowed, including to the LAN.
+* When only `drop` is given, everything that isn't dropped is allowed.
+* `allow` on its own blocks nothing, because the final rule already lets traffic out. Pair it with `drop` to make exceptions, for example to reach one NFS server on an otherwise blocked LAN:
 
-When neither `drop`, nor `allow` are given, then all traffic is allowed.
+```yaml
+      network:
+        mode: "isolated"
+        drop: ["192.168.1.0/24"]
+        allow: ["192.168.1.20:2049"]
+```
+
+* To block everything except named destinations, add `0.0.0.0/0` to `drop` and list the destinations under `allow`.
+
+The rules are applied inside each microVM's network namespace, which sees all of the microVM's traffic. A `drop` entry therefore also covers the host's own addresses within that range, such as the host's LAN IP when you drop the LAN subnet.
+
+### Access to the host
+
+Isolated mode does not block microVMs from reaching services on the host. Any service listening on all interfaces, such as SSH, is reachable through the host's end of each microVM's veth pair. The host's other addresses, such as `docker0`, are reachable too, unless they fall within a `drop` entry.
+
+To restrict this, filter on the host. Traffic from a microVM reaches the host with a source address in the hostgroup's isolated range. With an explicit `range:` on the hostgroup, for example, block SSH from microVMs while leaving other host services available:
+
+```bash
+sudo iptables -I INPUT -s 169.254.100.0/22 -p tcp --dport 22 -j DROP
+```
+
+Use `-j DROP` without `-p tcp --dport 22` to block access to the host entirely. Slicer doesn't add or persist these rules, so save them with your distribution's usual firewall tooling.
 
 ### Additional configuration for Netplan
 
